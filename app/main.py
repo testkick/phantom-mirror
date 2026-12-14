@@ -377,6 +377,21 @@ async def discover(category: str = "perps", window: str = "week"):
     return [dict(r, tracked=r["address"] in tracked) for r in rows]
 
 
+_analysis_cache: dict = {}
+
+
+@app.get("/api/analysis/consensus-age")
+def consensus_age(fresh_hours: float = 72):
+    """Returns by how fresh the consensus was at entry (cached 10 min; scans lifecycle events)."""
+    from .analysis import consensus_entry_age
+    hit = _analysis_cache.get(fresh_hours)
+    if hit and time.time() - hit[0] < 600:
+        return hit[1]
+    out = consensus_entry_age(S.db, marks(), fresh_hours)
+    _analysis_cache[fresh_hours] = (time.time(), out)
+    return out
+
+
 @app.get("/api/dryrun")
 def dryrun(limit: int = 60):
     rows = S.db.q("SELECT d.*, t.label FROM dryrun d LEFT JOIN traders t ON t.address=d.source "
