@@ -342,8 +342,11 @@ def events(limit: int = 100):
 
 
 @app.get("/api/fills")
-def fills(limit: int = 100):
-    rows = S.db.q("SELECT * FROM paper_fills ORDER BY id DESC LIMIT ?", (min(limit, 1000),))
+def fills(limit: int = 100, strategy: str = ""):
+    if strategy:
+        rows = S.db.q("SELECT * FROM paper_fills WHERE strategy=? ORDER BY id DESC LIMIT ?", (strategy, min(limit, 5000)))
+    else:
+        rows = S.db.q("SELECT * FROM paper_fills ORDER BY id DESC LIMIT ?", (min(limit, 1000),))
     for r in rows:
         r["symbol"] = sym(r["coin"])
     return rows
