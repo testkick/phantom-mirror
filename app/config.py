@@ -69,6 +69,24 @@ class Config:
     consensus_min_share: float = field(default_factory=lambda: _f("CONSENSUS_MIN_SHARE", 0.15))
     consensus_exit_min_share: float = field(default_factory=lambda: _f("CONSENSUS_EXIT_MIN_SHARE", 0.08))
 
+    # --- live mode: trade consensus on your own Hyperliquid (Phantom perps) account ---
+    live_mode: str = field(default_factory=lambda: os.getenv("LIVE_MODE", "off").strip().lower())  # off | dryrun | live
+    hl_account_address: str = field(default_factory=lambda: os.getenv("HL_ACCOUNT_ADDRESS", "").strip())  # your Phantom 0x (public)
+    hl_agent_private_key: str = field(default_factory=lambda: os.getenv("HL_AGENT_PRIVATE_KEY", "").strip())  # API wallet key only
+    hl_exchange_url: str = field(default_factory=lambda: os.getenv("HL_EXCHANGE_URL", "https://api.hyperliquid.xyz"))
+    live_max_positions: int = field(default_factory=lambda: _i("LIVE_MAX_POSITIONS", 5))
+    live_exposure: float = field(default_factory=lambda: _f("LIVE_EXPOSURE", 1.0))  # total position size / equity
+    live_max_position_usd: float = field(default_factory=lambda: _f("LIVE_MAX_POSITION_USD", 200))
+    live_coin_leverage: int = field(default_factory=lambda: _i("LIVE_COIN_LEVERAGE", 3))  # cross leverage set per coin
+    live_slippage: float = field(default_factory=lambda: _f("LIVE_SLIPPAGE", 0.01))  # max price move accepted per order
+    live_min_order_usd: float = field(default_factory=lambda: _f("LIVE_MIN_ORDER_USD", 11))  # Hyperliquid minimum is $10
+    live_rebalance_threshold: float = field(default_factory=lambda: _f("LIVE_REBALANCE_THRESHOLD", 0.5))
+    live_max_orders_per_poll: int = field(default_factory=lambda: _i("LIVE_MAX_ORDERS_PER_POLL", 5))
+    live_consensus_daily_loss_usd: float = field(default_factory=lambda: _f("LIVE_CONSENSUS_DAILY_LOSS_USD", 25))
+    live_skip_existing_signals: bool = field(default_factory=lambda: _b("LIVE_SKIP_EXISTING_SIGNALS", False))
+    live_allow_hip3: bool = field(default_factory=lambda: _b("LIVE_ALLOW_HIP3", False))
+    live_dryrun_equity: float = field(default_factory=lambda: _f("LIVE_DRYRUN_EQUITY", 200))  # when no address is set
+
     # --- strategy C: Solana spot copy ---
     solana_rpc_url: str = field(default_factory=lambda: os.getenv("SOLANA_RPC_URL", "https://api.mainnet-beta.solana.com"))
     jup_api_base: str = field(default_factory=lambda: os.getenv("JUP_API_BASE", "https://lite-api.jup.ag"))
@@ -107,6 +125,8 @@ class Config:
         d = dict(self.__dict__)
         d.pop("admin_token", None)
         d.pop("jup_api_key", None)
+        d.pop("hl_agent_private_key", None)
+        d["live_key_set"] = bool(self.hl_agent_private_key)
         d.pop("solanatracker_api_key", None)
         d["spot_suggestions_enabled"] = bool(self.solanatracker_api_key) or self.demo_mode
         d.pop("solana_rpc_url", None)  # may embed an API key

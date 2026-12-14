@@ -93,6 +93,30 @@ CREATE TABLE IF NOT EXISTS dryrun (
     status     TEXT NOT NULL,                       -- ok | blocked | error
     detail     TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS live_positions (
+    mode      TEXT NOT NULL,                        -- dryrun | live
+    coin      TEXT NOT NULL,
+    size      REAL NOT NULL,                        -- signed
+    entry_px  REAL NOT NULL,
+    opened_at REAL NOT NULL,
+    PRIMARY KEY (mode, coin)
+);
+CREATE TABLE IF NOT EXISTS live_orders (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts        REAL NOT NULL,
+    mode      TEXT NOT NULL,
+    coin      TEXT NOT NULL,
+    action    TEXT NOT NULL,                        -- open | add | reduce | close | leverage | gone
+    side      TEXT NOT NULL,
+    usd       REAL NOT NULL,
+    sz        REAL NOT NULL,
+    ref_px    REAL,
+    fill_px   REAL,
+    filled_sz REAL NOT NULL DEFAULT 0,
+    status    TEXT NOT NULL,                        -- dryrun | filled | partial | rejected | error | skipped | info
+    detail    TEXT NOT NULL DEFAULT '',
+    pnl       REAL NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS kv (
     k TEXT PRIMARY KEY,
     v TEXT NOT NULL

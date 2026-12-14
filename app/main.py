@@ -21,6 +21,7 @@ from .db import DB
 from .discover import PERP_WINDOWS, SPOT_WINDOWS, DemoDiscovery, Discovery
 from .dryrun import DemoDryRun, DryRun
 from . import roster
+from .live import LiveTrader
 from .engine import STRATEGIES, Engine
 from .hl import DemoClient, HLClient
 from .sol import CASH_MINTS, SOL_ADDR_RE, SOL_MINT, DemoSolClient, SolClient
@@ -89,6 +90,12 @@ async def poll_perps(now: float) -> None:
         for ev in S.engine.ingest_trader(addr, state, mids, now):
             log.info("EVENT %s %s %s %.6g -> %.6g", ev["address"][:10], ev["kind"], ev["coin"], ev["prev_szi"], ev["new_szi"])
     S.engine.run_strategies(mids, now)
+    if S.live.mode != "off":
+        try:
+            await S.live.run(mids, now)
+        except Exception as e:  # never let live trading break paper polling
+            S.live.error = f"{type(e).__name__}: {e}"[:300]
+            log.exception("live run failed")
 
 
 async def poll_spot(now: float) -> None:
@@ -239,6 +246,9 @@ def init_state(cfg: Config | None = None, db_path: str | None = None) -> None:
                         discover_seconds=S.cfg.hl_dex_discover_seconds)
         S.sol = SolClient(S.cfg.solana_rpc_url, S.cfg.jup_api_base, S.cfg.jup_api_key)
         S.discovery, S.dryrun = Discovery(S.cfg), DryRun(S.db, S.cfg)
+    S.live = LiveTrader(S.db, S.cfg, S.engine, S.hl)
+    if S.live.error:
+        log.warning("LIVE: %s", S.live.error)
 
 
 @asynccontextmanager
@@ -466,6 +476,45 @@ async def seed(body: SeedIn):
         raise HTTPException(502, f"leaderboard fetch failed: {type(e).__name__}: {e}")
     added = [r["address"] for r in rows if _add(r["address"], r["label"] or f"HL {body.window} top", "hl_leaderboard")]
     return {"found": len(rows), "added": added}
+
+
+@app.get("/api/live")
+def live_status():
+    L, m = S.live, marks()
+    pos = []
+    for c, p in L.positions().items():
+        mid = m.get(c)
+        pos.append({**p, "mid": mid, "notional": abs(p["size"]) * (mid or p["entry_px"]),
+                    "unrealized": p["size"] * (mid - p["entry_px"]) if mid else None})
+    orders = S.db.q("SELECT * FROM live_orders WHERE mode=? ORDER BY id DESC LIMIT 60", (L.mode,)) if L.mode != "off" else []
+    realized = S.db.one("SELECT COALESCE(SUM(pnl),0) s FROM live_orders WHERE mode=?", (L.mode,))["s"]
+    c = S.cfg
+    return {"mode": L.mode, "error": L.error, "paused": L.paused(), "last": L.last, "positions": pos, "orders": orders,
+            "realized": realized, "address": c.hl_account_address, "key_set": bool(c.hl_agent_private_key),
+            "settings": {"max_positions": c.live_max_positions, "exposure": c.live_exposure,
+                         "max_position_usd": c.live_max_position_usd, "daily_loss_usd": c.live_consensus_daily_loss_usd,
+                         "dryrun_equity": c.live_dryrun_equity,
+                         "slippage": c.live_slippage, "skip_existing": c.live_skip_existing_signals,
+                         "allow_hip3": c.live_allow_hip3, "coin_leverage": c.live_coin_leverage}}
+
+
+class PauseIn(BaseModel):
+    paused: bool
+
+
+@app.post("/api/live/pause", dependencies=[Depends(admin)])
+def live_pause(body: PauseIn):
+    """Stop (or resume) new live entries. Exits keep running so positions still follow consensus."""
+    S.live.set_paused(body.paused)
+    return {"paused": S.live.paused()}
+
+
+@app.post("/api/live/close-all", dependencies=[Depends(admin)])
+async def live_close_all():
+    """Close every position live mode opened (never touches your manual positions) and pause."""
+    S.live.set_paused(True)
+    n = await S.live.close_all(marks(), time.time())
+    return {"closed": n, "paused": True}
 
 
 @app.post("/api/roster/refresh", dependencies=[Depends(admin)])

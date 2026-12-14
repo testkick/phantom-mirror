@@ -44,6 +44,22 @@ Limits: a buy and sell inside one poll interval is invisible; prices are Jupiter
 flat slippage assumption, which flatters thin memecoins; the public Solana RPC rate-limits hard, so
 set `SOLANA_RPC_URL` to a provider endpoint for more than a couple of wallets.
 
+## Live mode (consensus, your own account)
+
+Trades the consensus signals on your Hyperliquid account, which is the account Phantom perps
+use, so positions show up in Phantom. Orders are signed by a Hyperliquid **API wallet**: it can
+place and cancel orders but cannot withdraw. The main wallet's own key is refused.
+
+1. Open app.hyperliquid.xyz/API, connect with Phantom, generate an API wallet and authorize it.
+2. On Railway, set `HL_ACCOUNT_ADDRESS` (your Phantom 0x address) and `HL_AGENT_PRIVATE_KEY`
+   (the API wallet's private key).
+3. Run with `LIVE_MODE=dryrun` first: decisions are sized from your real balance and logged as
+   "would send". Switch to `LIVE_MODE=live` when you're happy.
+
+Live holds at most `LIVE_MAX_POSITIONS` (strongest signals first), sized at equity x
+`LIVE_EXPOSURE` / positions. It only trades coins it opened; anything you hold by hand is left alone.
+The dashboard can pause new entries or close everything live mode opened.
+
 ## Automatic consensus group
 
 Every `ROSTER_REFRESH_HOURS` the Hyperliquid leaderboard is filtered for traders profitable over the

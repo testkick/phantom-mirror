@@ -52,6 +52,9 @@ button.link{border:0;background:none;color:var(--muted);padding:0}
 .tabs .sep{width:1px;height:20px;background:var(--line);margin:0 6px}
 .tabs input{max-width:220px;padding:5px 10px;font-size:13px}
 button.follow{padding:3px 12px;font-size:12px}
+.badge{font-size:11px;font-weight:700;letter-spacing:.06em;padding:2px 8px;border-radius:9px;margin-left:8px;vertical-align:2px}
+.badge.off{background:var(--line);color:var(--text2)}.badge.dryrun{background:#f5d97a;color:#3d2e00}.badge.live{background:var(--down);color:#fff}
+.warn{color:var(--down);font-size:13px;margin:4px 0 10px}
 .stat-row{display:flex;gap:28px;flex-wrap:wrap;margin-bottom:12px}
 .stat-row div{font-size:12px;color:var(--muted)}.stat-row b{display:block;color:var(--text);font-size:18px;font-weight:600}
 .note{color:var(--muted);font-size:12px;margin:8px 0 0}
@@ -67,6 +70,20 @@ button.follow{padding:3px 12px;font-size:12px}
   <section class="card c4" id="s-copy"></section>
   <section class="card c4" id="s-consensus"></section>
   <section class="card c4" id="s-spot"></section>
+
+  <section class="card c12" id="livecard">
+    <h2>Live trading · consensus <span class="badge off" id="livebadge">OFF</span></h2>
+    <div id="livewarn" class="warn"></div>
+    <div class="stat-row num" id="livestats"></div>
+    <div style="display:flex;gap:8px;margin-bottom:10px">
+      <button id="livepause">Pause new entries</button>
+      <button id="liveclose">Close all live positions</button>
+    </div>
+    <div class="scroll" style="max-height:220px"><table id="livepos"></table></div>
+    <h2 style="margin-top:14px">Orders</h2>
+    <div class="scroll" style="max-height:260px"><table id="liveorders"></table></div>
+    <p class="note" id="livenote"></p>
+  </section>
 
   <section class="card c12">
     <h2>Paper equity</h2>
@@ -202,9 +219,10 @@ function drawChart() {
 
 async function refresh() {
   try {
-    const [sum, traders, pos, board, events, fills, eq, dr] = await Promise.all(
-      ['summary','traders','positions','consensus','events?limit=60','fills?limit=60','equity','dryrun'].map(p => api('/api/' + p)));
+    const [sum, traders, pos, board, events, fills, eq, dr, live] = await Promise.all(
+      ['summary','traders','positions','consensus','events?limit=60','fills?limit=60','equity','dryrun','live'].map(p => api('/api/' + p)));
     renderDryrun(dr);
+    renderLive(live);
     const cfg = sum.config; adminRequired = cfg.admin_required;
     $('#status').textContent = `${cfg.demo_mode ? 'DEMO DATA · ' : ''}paper trading · last poll ${ago(sum.last_poll)}` + (sum.last_poll_error ? ` · error: ${sum.last_poll_error}` : '');
     const by = Object.fromEntries(sum.strategies.map(s => [s.strategy, s]));
@@ -234,6 +252,36 @@ async function refresh() {
     table($('#fills'), ['When','Strategy','Coin','>Qty','>Price','>Realized','Reason'], fills.map(f => `<tr><td>${ago(f.ts)}</td><td>${label[f.strategy] || f.strategy}</td><td title="${esc(f.coin)}">${esc(f.symbol)}</td><td class="r num">${f.delta > 0 ? '+' : '−'}${qty(Math.abs(f.delta))}</td><td class="r num">${px(f.px)}</td><td class="r num">${f.closing ? signed(f.realized_pnl) : '–'}</td><td>${esc(f.reason)}</td></tr>`), 'No paper fills yet.');
   } catch (e) { $('#status').textContent = 'error: ' + e.message; }
 }
+
+let liveState = null, closeArmed = 0;
+function renderLive(L) {
+  liveState = L;
+  const badge = $('#livebadge'); badge.className = 'badge ' + L.mode; badge.textContent = {off: 'OFF', dryrun: 'DRY RUN', live: 'LIVE'}[L.mode];
+  const last = L.last || {};
+  const warns = [L.error, last.halted ? `New entries stopped: ${last.halt_reason}. Exits still run.` : '', last.note].filter(Boolean);
+  $('#livewarn').textContent = warns.join(' ');
+  if (L.mode === 'off') {
+    $('#livestats').innerHTML = ''; $('#livepos').innerHTML = ''; $('#liveorders').innerHTML = '';
+    $('#livenote').textContent = 'Live mode is off. Set LIVE_MODE=dryrun on Railway to see what it would trade against your real balance.';
+    $('#livepause').disabled = $('#liveclose').disabled = true; return;
+  }
+  $('#livepause').disabled = $('#liveclose').disabled = false;
+  $('#livepause').textContent = L.paused ? 'Resume new entries' : 'Pause new entries';
+  const unreal = L.positions.reduce((a, p) => a + (p.unrealized || 0), 0);
+  $('#livestats').innerHTML = `<div>${L.mode === 'dryrun' ? 'Balance used' : 'Account equity'}<b>${usd(last.equity, 2)}</b></div><div>Per position<b>${usd(last.target_usd, 2)}</b></div><div>Open<b>${L.positions.length} / ${L.settings.max_positions}</b></div><div>Realized<b>${signed(L.realized)}</b></div><div>Unrealized<b>${signed(unreal)}</b></div><div>Updated<b>${ago(last.ts)}</b></div>`;
+  table($('#livepos'), ['Coin','Side','>Size','>Entry','>Mark','>Value','>Unrealized','Opened'], L.positions.map(p => `<tr><td>${esc(p.coin)}</td><td>${side(p.size)}</td><td class="r num">${qty(Math.abs(p.size))}</td><td class="r num">${px(p.entry_px)}</td><td class="r num">${px(p.mid)}</td><td class="r num">${usd(p.notional, 2)}</td><td class="r num">${signed(p.unrealized)}</td><td>${ago(p.opened_at)}</td></tr>`), 'No open positions yet.');
+  table($('#liveorders'), ['When','Coin','Action','Side','>Value','>Ref price','>Fill','Result','>P&L'], L.orders.map(o => `<tr><td>${ago(o.ts)}</td><td>${esc(o.coin)}</td><td>${o.action}</td><td>${o.side}</td><td class="r num">${usd(o.usd, 2)}</td><td class="r num">${px(o.ref_px)}</td><td class="r num">${px(o.fill_px)}</td><td style="white-space:normal">${o.status === 'dryrun' ? 'would send' : esc(o.status)}${o.detail ? ` <span style="color:var(--muted)">· ${esc(o.detail)}</span>` : ''}</td><td class="r num">${o.pnl ? signed(o.pnl) : '–'}</td></tr>`), 'No orders yet.');
+  const S = L.settings;
+  $('#livenote').textContent = `Up to ${S.max_positions} positions, strongest signals first, ${Math.round(S.exposure*100)}% of equity in total (max ${usd(S.max_position_usd)} each), ${S.coin_leverage}x cross per coin, orders accept up to ${S.slippage*100}% slippage. Stops new entries after a ${usd(S.daily_loss_usd)} loss in a day. ${S.skip_existing ? 'Skips signals that were already active when live mode started.' : 'Takes signals that were already active when live mode started.'} Only coins it opened are ever traded.` +
+    (L.mode === 'dryrun' ? (L.address ? ' Dry run: sized from your real balance, nothing is sent.' : ` Dry run with a ${usd(S.dryrun_equity)} placeholder balance: set HL_ACCOUNT_ADDRESS to use yours.`) : '');
+}
+$('#livepause').onclick = async () => { try { await api('/api/live/pause', {method:'POST', body: JSON.stringify({paused: !liveState.paused})}); refresh(); } catch (e) { $('#livewarn').textContent = e.message; } };
+$('#liveclose').onclick = async () => {
+  const b = $('#liveclose');
+  if (Date.now() - closeArmed > 5000) { closeArmed = Date.now(); b.textContent = liveState.mode === 'live' ? 'Click again to close ALL live positions now' : 'Click again to clear the dry-run positions'; setTimeout(() => { if (Date.now() - closeArmed >= 5000) b.textContent = 'Close all live positions'; }, 5100); return; }
+  closeArmed = 0; b.disabled = true;
+  try { const r = await api('/api/live/close-all', {method:'POST'}); b.textContent = `Closed ${r.closed}; new entries paused`; refresh(); } catch (e) { $('#livewarn').textContent = e.message; }
+  setTimeout(() => { b.disabled = false; b.textContent = 'Close all live positions'; }, 6000); };
 
 let dcat = 'perps', dwin = 'week', drows = [], derr = '', dseq = 0;
 async function loadDiscover() {
